@@ -1,184 +1,175 @@
-import { useEffect, useState } from 'react';
-import { getAllTasks, createTask } from './api/taskService';
-import { loginUser, registerUser } from './api/authService';
+import { useState, useEffect } from 'react';
+import axiosClient from './api/axiosClient';
+import './App.css';
 
-export default function App() {
-  const [token, setToken] = useState(localStorage.getItem('jwt_token') || '');
-  const [currentUser, setCurrentUser] = useState(localStorage.getItem('username') || '');
-  const [isRegisterMode, setIsRegisterMode] = useState(false);
+function App() {
+  const [token, setToken] = useState(localStorage.getItem('token') || '');
+  const [username, setUsername] = useState(localStorage.getItem('username') || '');
+  const [isRegister, setIsRegister] = useState(false);
 
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [authForm, setAuthForm] = useState({ username: '', password: '' });
+  const [authError, setAuthError] = useState('');
 
   const [tasks, setTasks] = useState([]);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [taskError, setTaskError] = useState('');
+
+  useEffect(() => {
+    const handleForceLogout = () => {
+      setToken('');
+      setUsername('');
+      setTasks([]);
+    };
+    window.addEventListener('auth-logout', handleForceLogout);
+    return () => window.removeEventListener('auth-logout', handleForceLogout);
+  }, []);
 
   useEffect(() => {
     if (token) {
-      loadTasks();
+      fetchTasks();
     }
   }, [token]);
 
-  const loadTasks = async () => {
-    setLoading(true);
+  const fetchTasks = async () => {
     try {
-      const data = await getAllTasks();
-      setTasks(data);
+      const response = await axiosClient.get('/tasks');
+      setTasks(response.data);
+      setTaskError('');
     } catch (err) {
-      if (err.response?.status === 401 || err.response?.status === 403) {
-        handleLogout();
-      } else {
-        setError('Failed to connect to Spring Boot server.');
-      }
-    } finally {
-      setLoading(false);
+      setTaskError(err.response?.data?.detail || 'Failed to load tasks');
     }
   };
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
-    setError('');
+    setAuthError('');
+    const endpoint = isRegister ? '/auth/register' : '/auth/login';
 
     try {
-      const data = isRegisterMode
-        ? await registerUser({ username, password })
-        : await loginUser({ username, password });
+      const response = await axiosClient.post(endpoint, authForm);
+      const { token: newToken, refreshToken, username: returnedUser } = response.data;
 
-      localStorage.setItem('jwt_token', data.token);
-      localStorage.setItem('username', data.username);
-      setToken(data.token);
-      setCurrentUser(data.username);
-      setUsername('');
-      setPassword('');
+      localStorage.setItem('token', newToken);
+      localStorage.setItem('refreshToken', refreshToken);
+      localStorage.setItem('username', returnedUser);
+
+      setToken(newToken);
+      setUsername(returnedUser);
+      setAuthForm({ username: '', password: '' });
     } catch (err) {
-      setError(
-        err.response?.data?.detail ||
-          err.response?.data?.message ||
-          'Authentication failed. Check your credentials.'
-      );
+      setAuthError(err.response?.data?.detail || 'Authentication failed');
     }
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('jwt_token');
+    localStorage.removeItem('token');
+    localStorage.removeItem('refreshToken');
     localStorage.removeItem('username');
     setToken('');
-    setCurrentUser('');
+    setUsername('');
     setTasks([]);
   };
 
-  const handleCreateTask = async (e) => {
+  const handleAddTask = async (e) => {
     e.preventDefault();
-    setError('');
+    if (!title.trim()) return;
 
     try {
-      const newTask = await createTask({ title, description });
-      setTasks((prev) => [...prev, newTask]);
+      const response = await axiosClient.post('/tasks', { title, description });
+      setTasks([...tasks, response.data]);
       setTitle('');
       setDescription('');
+      setTaskError('');
     } catch (err) {
-      const serverErrors = err.response?.data?.errors;
-      if (serverErrors?.title) {
-        setError(serverErrors.title);
-      } else {
-        setError(err.response?.data?.detail || 'Something went wrong');
-      }
+      setTaskError(err.response?.data?.detail || 'Could not create task');
     }
   };
 
-  if (!token) {
+if (!token) {
     return (
-      <div style={{ maxWidth: '400px', margin: '4rem auto', fontFamily: 'sans-serif' }}>
-        <h2>{isRegisterMode ? 'Create Account' : 'Sign In to Task Manager'}</h2>
-        <form onSubmit={handleAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <input
-            type="text"
-            placeholder="Username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            required
-            style={{ padding: '8px' }}
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            style={{ padding: '8px' }}
-          />
-          <button type="submit" style={{ padding: '10px', cursor: 'pointer' }}>
-            {isRegisterMode ? 'Register' : 'Login'}
-          </button>
-        </form>
+      <div className="auth-wrapper">
+        <div className="auth-card">
+          <h1>Task Manager</h1>
+          <h2>{isRegister ? 'Create your account' : 'Sign in to continue'}</h2>
+          {authError && <p className="error">{authError}</p>}
 
-        {error && <p style={{ color: 'red', marginTop: '10px' }}>{error}</p>}
+          <form onSubmit={handleAuthSubmit} className="auth-form">
+            <input
+              type="text"
+              placeholder="Username"
+              value={authForm.username}
+              onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
+              required
+            />
+            <input
+              type="password"
+              placeholder="Password"
+              value={authForm.password}
+              onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+              required
+            />
+            <button type="submit">{isRegister ? 'Create Account' : 'Sign In'}</button>
+          </form>
 
-        <p style={{ marginTop: '15px' }}>
-          {isRegisterMode ? 'Already have an account? ' : "Don't have an account? "}
-          <button
-            type="button"
-            onClick={() => {
-              setIsRegisterMode(!isRegisterMode);
-              setError('');
-            }}
-            style={{ background: 'none', border: 'none', color: '#3b82f6', cursor: 'pointer', textDecoration: 'underline' }}
-          >
-            {isRegisterMode ? 'Login' : 'Register'}
-          </button>
-        </p>
+          <p className="toggle-text">
+            {isRegister ? 'Already have an account?' : "Don't have an account?"}{' '}
+            <button
+              type="button"
+              className="toggle-link"
+              onClick={() => {
+                setIsRegister(!isRegister);
+                setAuthError('');
+              }}
+            >
+              {isRegister ? 'Sign In' : 'Register'}
+            </button>
+          </p>
+        </div>
       </div>
     );
   }
 
   return (
-    <div style={{ maxWidth: '600px', margin: '2rem auto', fontFamily: 'sans-serif' }}>
+    <div className="container">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h1>Task Manager</h1>
         <div>
-          <span style={{ marginRight: '12px' }}>Hi, <strong>{currentUser}</strong></span>
-          <button onClick={handleLogout} style={{ padding: '6px 12px', cursor: 'pointer' }}>
-            Logout
-          </button>
+          <span style={{ marginRight: '1rem' }}>Hi, <strong>{username}</strong></span>
+          <button onClick={handleLogout} style={{ padding: '0.4rem 0.8rem' }}>Logout</button>
         </div>
       </div>
 
-      <form onSubmit={handleCreateTask} style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '15px' }}>
+      {taskError && <p className="error">{taskError}</p>}
+
+      <form onSubmit={handleAddTask} className="task-form">
         <input
           type="text"
           placeholder="Task title (required)"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          style={{ padding: '8px' }}
+          required
         />
         <input
           type="text"
           placeholder="Description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          style={{ padding: '8px' }}
         />
-        <button type="submit" style={{ padding: '10px', cursor: 'pointer' }}>Add Task</button>
+        <button type="submit">Add Task</button>
       </form>
 
-      {error && <p style={{ color: 'red', marginTop: '10px' }}>{error}</p>}
+      <hr />
 
-      <hr style={{ margin: '20px 0' }} />
-
-      {loading ? (
-        <p>Loading tasks...</p>
-      ) : (
-        <ul>
-          {tasks.map((task) => (
-            <li key={task.id} style={{ marginBottom: '8px' }}>
-              <strong>{task.title}</strong> — {task.description || 'No description'}
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul className="task-list">
+        {tasks.map((task) => (
+          <li key={task.id}>
+            <strong>{task.title}</strong> {task.description && `— ${task.description}`}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
+
+export default App;
